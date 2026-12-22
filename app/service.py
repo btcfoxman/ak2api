@@ -1424,6 +1424,10 @@ class AKService:
                     task_id, status="preparing", progress=5, channel="akapi"
                 )
                 try:
+                    if model_spec(payload["model"]).max_frames:
+                        _, client = self._with_recovery(
+                            account, client, lambda current: current.check_video_variant(payload)
+                        )
                     for index, (kind, item) in enumerate(sources):
                         upload, client = self._with_recovery(
                             account,

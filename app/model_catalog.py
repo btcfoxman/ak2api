@@ -677,6 +677,55 @@ def normalize_generation_request(
     return normalized
 
 
+def native_variant(spec: ModelSpec, mode: str, images: int, has_media: bool) -> str:
+    prefix = spec.upstream_model.rsplit("/", 1)[0]
+    if not has_media:
+        return prefix + "/text-to-video"
+    if mode == "frames":
+        pair = spec.id == "flux-3-video" and images == 2
+        return prefix + ("/start-end-to-video" if pair else "/image-to-video")
+    return spec.upstream_model
+
+
+def catalog_allows(groups: Any, payload: dict[str, Any]) -> bool:
+    """Validate the exact variant, not just the family label, before any upload."""
+    spec = model_spec(payload["model"])
+    mode = payload.get("_model_mode", spec.model_mode)
+    images = len(payload.get("_images") or [])
+    expected = native_variant(spec, mode, images, bool(images or payload.get("_videos") or payload.get("_audio")))
+    if not isinstance(groups, list):
+        return False
+    for group in groups:
+        if not isinstance(group, dict) or group.get("disabled"):
+            continue
+        for model in group.get("modelsList") or []:
+            if not isinstance(model, dict) or model.get("disabled"):
+                continue
+            for route in model.get("modes") or []:
+                if not isinstance(route, dict) or route.get("key") != mode or route.get("disabled"):
+                    continue
+                for variant in route.get("variants") or []:
+                    if not isinstance(variant, dict) or variant.get("model_name") != expected or variant.get("disabled"):
+                        continue
+                    details = variant.get("model") or {}
+                    if details.get("unusable") or details.get("disabled") or details.get("value") != expected:
+                        continue
+                    # Some internal variants are hidden from the standalone picker.
+                    if details.get("display") is False and not any(
+                        rule.get("variant") == variant.get("key") and
+                        (rule.get("when") or {}).get("end_frame") == "not_empty" and images == 2
+                        for rule in route.get("routing") or []
+                    ):
+                        continue
+                    params = details.get("params") or {}
+                    if images == 2 and mode == "frames" and not {"last_image", "last_frame"}.intersection(params):
+                        continue
+                    if (payload.get("duration") in (params.get("duration") or {}).get("enum", [])
+                            and payload.get("resolution") in (params.get("resolution") or {}).get("enum", [])):
+                        return True
+    return False
+
+
 def public_models(model_map: Any = None) -> list[dict[str, Any]]:
     mapping = parse_model_map(model_map)
     aliases: dict[str, list[str]] = {key: [] for key in MODEL_SPECS}
@@ -694,6 +743,8 @@ def public_models(model_map: Any = None) -> list[dict[str, Any]]:
                 "meta": {
                     "label": spec.label,
                     "provider": "Akool",
+                    "catalog_checked_before_upload": bool(spec.max_frames),
+                    "combination_generation_verified": False,
                     "upstream_model": spec.upstream_model,
                 },
                 "capabilities": {

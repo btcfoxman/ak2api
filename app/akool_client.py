@@ -19,7 +19,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.config import normalize_proxy_url, rewrite_loopback_proxy
 from app.cookies import cookie_header_from_records, cookie_records
-from app.model_catalog import model_spec
+from app.model_catalog import catalog_allows, model_spec, native_variant
 from app.reference_usage import duration_ms, probe_video_ms
 from app.generation_lookup import GenerationLookupCache, begin_lookup
 from app.error_classification import (
@@ -818,6 +818,13 @@ class AkoolClient:
             code="MEDIA_UPLOAD_FAILED",
         )
 
+    def check_video_variant(self, payload: dict[str, Any]) -> None:
+        body, _ = self._request("GET", "/interface/content-api/api/v7/content/aigModel/mergedList")
+        catalog = self._require_ok(body, "model catalog")
+        if not catalog_allows(catalog.get("data"), payload):
+            raise AkoolUpstreamError("Akool does not offer the requested model, mode or tier for this account",
+                                     code="ACCOUNT_MODEL_UNAVAILABLE", status_code=422)
+
     def upload_media(
         self,
         source: str,
@@ -1043,14 +1050,7 @@ class AkoolClient:
         prompt_info = video_info + other_info
         upstream_model = str(payload.get("upstream_model") or spec.upstream_model)
         if spec.max_frames:
-            prefix = spec.upstream_model.rsplit("/", 1)[0]
-            if not uploads:
-                upstream_model = prefix + "/text-to-video"
-            elif frames:
-                pair = spec.id == "flux-3-video" and len(images) == 2
-                upstream_model = prefix + ("/start-end-to-video" if pair else "/image-to-video")
-            else:
-                upstream_model = spec.upstream_model
+            upstream_model = native_variant(spec, mode, len(images), bool(uploads))
         request = {
             "prompt": prompt,
             "negativePrompt": str(payload.get("negative_prompt") or ""),

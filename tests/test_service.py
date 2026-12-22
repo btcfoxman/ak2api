@@ -190,6 +190,9 @@ class FakeAkoolClient:
         self.account = dict(account)
         self.settings = settings
 
+    def check_video_variant(self, payload):
+        pass
+
     def upload_media(self, source, kind, name=""):
         return MediaUpload(
             profile_id=f"profile-{kind}",

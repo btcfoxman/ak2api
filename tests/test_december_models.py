@@ -135,3 +135,27 @@ def test_catalog_matches_akool_limits_and_custom_mappings():
     assert catalog["kling-pre-4.5"]["capabilities"]["frames_only"]
     for entry in catalog.values():
         normalize(entry["id"])
+
+
+def test_runtime_catalog_checks_exact_account_variant_before_upload():
+    from app.model_catalog import catalog_allows
+    payload = normalize("sd-2-6-4k", video_urls=["v"])
+    name = "doubao/seedance-2-6/reference-to-video"
+    details = {"value": name, "params": {"resolution": {"enum": ["4k"]}, "duration": {"enum": [5]}}}
+    variant = {"key": "r2v", "model_name": name, "model": details}
+    route = {"key": "references", "variants": [variant]}
+    catalog = [{"modelsList": [{"modes": [route]}]}]
+    assert catalog_allows(catalog, payload)
+    for obj, key, value in [(variant, "disabled", True), (details, "unusable", True),
+                            (route, "key", "frames"), (variant, "model_name", "another"),
+                            (payload, "duration", 30), (payload, "resolution", "720p")]:
+        previous = obj.get(key)
+        obj[key] = value
+        assert not catalog_allows(catalog, payload)
+        obj[key] = previous
+    client = AkoolClient({}, settings())
+    client._request = Mock(return_value=({"code": 1000, "data": []}, None))
+    with pytest.raises(AkoolUpstreamError) as exc:
+        client.check_video_variant(payload)
+    assert exc.value.code == "ACCOUNT_MODEL_UNAVAILABLE"
+    assert client._request.call_count == 1 and client._request.call_args.args[0] == "GET"
