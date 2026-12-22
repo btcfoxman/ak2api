@@ -29,7 +29,7 @@ GET /v1/models
 Authorization: Bearer <API_KEY>
 ```
 
-返回可用模型及其时长、分辨率、画幅和素材数量限制。Wan 3.0 支持 4～30 秒；另支持 `kling-4.0`（3～30秒、720p/1080p）与 `vidu-q4`（3～16秒、540p至4k）。新模型参数、逐条音频时长及视频参考限制见 [外部接口文档](docs/API_INTEGRATION.zh-CN.md)。
+返回各模型的调用名、别名、时长、分辨率、画幅和素材限制。新增 Seedance 2.5 Draft / Flash、Seedance 2.6 / Flash、HappyWan / Prime、Muse Video 2、Magi 2、Kling 4.0 Flash / 4.5 Preview、PixVerse V7、FLUX 3 Video 和 Akool Orion 1.5。完整参数见 [外部接口文档](docs/API_INTEGRATION.zh-CN.md)。
 
 ## 创建视频
 
@@ -65,7 +65,7 @@ Authorization: Bearer <API_KEY>
 ```
 
 任务状态包括 `queued`、`preparing`、`submitted`、`running`、`succeeded`、`failed`、`expired`。
-成功时从 `data[].url` 获取视频地址；失败时读取 `error`。
+成功时从 `data[].url` 获取视频地址。可核实的参考视频总时长见 `billing_usage.input_video_seconds`，单位为秒。无参考视频时返回 0，无法核实时省略 `billing_usage`。失败时读取 `error`。
 
 `GET /v1/videos/{task_id}/content` 在成功后重定向到第一个视频地址；任务未完成时返回 HTTP 409。
 

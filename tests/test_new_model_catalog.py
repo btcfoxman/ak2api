@@ -145,10 +145,14 @@ def test_existing_model_default_and_media_policy_remain_unchanged(model):
     assert normalized["duration"] == spec.durations[0]
     assert normalized["resolution"] == spec.resolutions[0]
     assert normalized["aspect_ratio"] == "adaptive"
-    assert not spec.model_mode and spec.include_audio_type
+    if model == "doubao-seedance-2-5":
+        assert spec.model_mode == "references" and not spec.include_audio_type
+        assert not spec.requires_text_video_image
+    else:
+        assert not spec.model_mode and spec.include_audio_type and spec.requires_text_video_image
     assert not spec.min_audio_seconds and not spec.min_video_seconds
     assert not spec.max_reference_inputs and not spec.audio_duration_per_item
-    assert not spec.audio_content_types and spec.requires_text_video_image
+    assert not spec.audio_content_types
 
 
 def test_public_models_describe_actual_reference_constraints_and_defaults():

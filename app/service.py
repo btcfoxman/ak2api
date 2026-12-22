@@ -40,6 +40,7 @@ from app.akool_client import (
     rate_limit_retry_after,
     result_urls,
 )
+from app.reference_usage import public_usage
 from app.model_catalog import (
     MEDIA_LIMITS,
     model_map_json,
@@ -1962,6 +1963,9 @@ class AKService:
                 if str(url or "").startswith("http")
             ],
         }
+        usage = public_usage(task)
+        if usage is not None:
+            result["billing_usage"] = usage
         if task.get("status") in {"failed", "expired"}:
             result["error"] = {
                 "code": task.get("error_code") or "generation_failed",

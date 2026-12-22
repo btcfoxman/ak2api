@@ -121,7 +121,7 @@ class GenerationTaskCreate(BaseModel):
         min_length=1,
         max_length=160,
     )
-    prompt: str = Field(min_length=1, max_length=30000)
+    prompt: str = Field(min_length=1, max_length=52000)
     content: list[dict[str, Any]] = Field(default_factory=list)
     image_urls: list[Any] = Field(default_factory=list)
     video_urls: list[Any] = Field(default_factory=list)

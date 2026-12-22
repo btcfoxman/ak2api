@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from app.config import normalize_proxy_url, rewrite_loopback_proxy
 from app.cookies import cookie_header_from_records, cookie_records
 from app.model_catalog import model_spec
+from app.reference_usage import duration_ms, probe_video_ms
 from app.generation_lookup import GenerationLookupCache, begin_lookup
 from app.error_classification import (
     is_auth_message as _classify_auth, is_risk_message as _classify_risk,
@@ -919,6 +920,9 @@ class AkoolClient:
         profile_id = str(item.get("_id") or "")
         if not profile_id:
             raise AkoolUpstreamError("profile create completed without an id")
+        measured_ms = duration_ms(item.get("duration"))
+        if kind == "video" and not measured_ms:
+            measured_ms = probe_video_ms(data)
         return MediaUpload(
             profile_id=profile_id,
             url=str(item.get("url") or public_url),
@@ -926,7 +930,7 @@ class AkoolClient:
             name=filename,
             content_type=content_type if kind == "audio" else signed_content_type,
             size=len(data),
-            duration_ms=int(item.get("duration") or 0),
+            duration_ms=measured_ms,
             width=int(item.get("file_width") or image_info.get("width") or 0),
             height=int(item.get("file_height") or image_info.get("height") or 0),
             raw={**item, "_image_adjustment": image_info} if image_info else item,
@@ -988,7 +992,7 @@ class AkoolClient:
             if limit and item.size > limit:
                 raise AkoolUpstreamError(f"Reference {item.kind} file size exceeds the selected model limit",
                                          code="PROVIDER_INVALID_REQUEST", status_code=422)
-        if spec.audio_duration_per_item:
+        if spec.audio_duration_per_item or spec.min_audio_seconds or spec.audio_content_types:
             for item in audio:
                 seconds = item.duration_ms / 1000
                 if not math.isfinite(seconds) or not spec.min_audio_seconds <= seconds <= spec.max_audio_seconds:
@@ -997,7 +1001,8 @@ class AkoolClient:
                         code="PROVIDER_INVALID_REQUEST", status_code=422)
                 if spec.audio_content_types:
                     media_type = item.content_type.split(';', 1)[0].strip().lower()
-                    media_type = {"audio/mp3": "audio/mpeg", "audio/x-mpeg": "audio/mpeg"}.get(media_type, media_type)
+                    media_type = {"audio/mp3": "audio/mpeg", "audio/x-mpeg": "audio/mpeg",
+                                  "audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4"}.get(media_type, media_type)
                     if media_type in {"application/octet-stream", ""}:
                         media_type = mimetypes.guess_type(item.name)[0] or media_type
                     if media_type not in spec.audio_content_types:
@@ -1024,8 +1029,12 @@ class AkoolClient:
                 code="PROVIDER_INVALID_REQUEST",
                 status_code=422,
             )
+        mode = payload.get("_model_mode", spec.model_mode)
+        frames = mode == "frames"
+        if frames and (audio or videos or len(images) > spec.max_frames):
+            raise AkoolUpstreamError("Invalid frame inputs", code="PROVIDER_INVALID_REQUEST", status_code=422)
         video_info, video_references = self._prompt_info(videos)
-        other_info, other_references = self._prompt_info(images + audio)
+        other_info, other_references = self._prompt_info([] if frames else images + audio)
         prompt = str(payload.get("prompt") or "").strip()
         if videos:
             prompt = f"{video_references}\n\n{prompt}{other_references}"
@@ -1033,6 +1042,15 @@ class AkoolClient:
             prompt = f"{prompt}{other_references}"
         prompt_info = video_info + other_info
         upstream_model = str(payload.get("upstream_model") or spec.upstream_model)
+        if spec.max_frames:
+            prefix = spec.upstream_model.rsplit("/", 1)[0]
+            if not uploads:
+                upstream_model = prefix + "/text-to-video"
+            elif frames:
+                pair = spec.id == "flux-3-video" and len(images) == 2
+                upstream_model = prefix + ("/start-end-to-video" if pair else "/image-to-video")
+            else:
+                upstream_model = spec.upstream_model
         request = {
             "prompt": prompt,
             "negativePrompt": str(payload.get("negative_prompt") or ""),
@@ -1051,8 +1069,24 @@ class AkoolClient:
             "imageUrl": [item.url for item in images],
             "model_name": upstream_model,
         }
-        if spec.model_mode:
-            request["model_mode"] = spec.model_mode
+        if mode:
+            request["model_mode"] = mode
+        if spec.max_frames:
+            # The native frame protocol binds lastImage separately. Only imageUrl
+            # and videoUrl have corresponding arrays in media_profiles.
+            profiles = {}
+            if not images:
+                request.pop("imageUrl")
+            elif frames:
+                request["imageUrl"] = images[0].url
+                if len(images) == 2:
+                    request["lastImage"] = images[1].url
+            if images:
+                profiles["imageUrl"] = [item.profile_id for item in (images[:1] if frames else images)]
+            if videos:
+                profiles["videoUrl"] = [item.profile_id for item in videos]
+            if profiles:
+                request["media_profiles"] = profiles
         if prompt_info:
             request["prompt_info"] = prompt_info
         if audio:
@@ -1060,12 +1094,14 @@ class AkoolClient:
                 request["audio_type"] = spec.audio_type
             request["reference_audio_urls"] = [item.url for item in audio]
         ratio = str(payload.get("aspect_ratio") or spec.default_aspect_ratio or "adaptive")
-        if ratio != "adaptive":
+        if not uploads and spec.id in {"pixverse-v7", "kling-4.0-flash"} and ratio == "adaptive":
+            ratio = "16:9"
+        if ratio != "adaptive" and not (frames and images and spec.frame_auto_ratio):
             request["ratio"] = ratio
         if videos:
             video_urls = [item.url for item in videos]
             request["videoUrl"] = video_urls[0] if len(video_urls) == 1 else video_urls
-        if spec.include_all_in_one_reference:
+        if spec.include_all_in_one_reference and not frames and (uploads or not spec.max_frames):
             request["all_in_one_reference"] = bool(
                 payload.get("all_in_one_reference", spec.all_in_one_reference)
             )
@@ -1073,7 +1109,11 @@ class AkoolClient:
             request["generate_audio"] = bool(
                 payload.get("generate_audio", spec.generate_audio)
             )
-        if spec.id == "doubao-seedance-2-5":
+        if spec.id == "doubao-seedance-2-5-draft":
+            request["draft"] = True
+        if spec.id.startswith("doubao-seedance-2-6") and videos:
+            request["omni_reference_task_type"] = payload.get("omni_reference_task_type", "auto")
+        if spec.id == "doubao-seedance-2-5" and videos:
             request["video_extend"] = bool(payload.get("video_extend", False))
         if bool(payload.get("web_search", spec.web_search)):
             request["web_search"] = True

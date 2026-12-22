@@ -175,6 +175,8 @@ def _response_object(task: dict[str, Any]) -> dict[str, Any]:
             for url in urls
         ],
     }
+    if "billing_usage" in public:
+        value["billing_usage"] = public["billing_usage"]
     if public.get("error"):
         value["error"] = public["error"]
     return value
@@ -397,7 +399,11 @@ def clear_tasks() -> dict[str, Any]:
 
 @app.get("/api/tasks/{task_id}", dependencies=[Depends(_admin_token)])
 def task_detail(task_id: str) -> dict[str, Any]:
-    return _task_or_404(task_id)
+    task = _task_or_404(task_id)
+    public = service.public_task(task)
+    if "billing_usage" in public:
+        task["billing_usage"] = public["billing_usage"]
+    return task
 
 
 @app.post("/api/tasks/{task_id}/retry", dependencies=[Depends(_admin_token)])
@@ -476,7 +482,9 @@ def integration_docs() -> Response:
 {models_markdown}
 - 渠道最大素材上限：{channel_limits['images']} 图、{channel_limits['videos']} 视频、{channel_limits['audio']} 音频；各模型按上表限制
 - 视频参考策略：{video_policy}
-- 旧模型及 Kling 未传入图片或视频时，网关按账号复用内置 1024×1024 黑图；Vidu Q4 按原生目录允许无图请求，不添加黑图。黑图不会写入提示词或 `prompt_info`
+- Seedance 2.0 系列、Wan 3.0、Minimax H3 无图无视频时沿用账号黑图。其余模型支持无图请求。
+- 显式首尾帧使用 `first_frame` 和 `last_frame`。Kling 4.5 Preview、FLUX 3 Video 的图片仅用于首尾帧。
+- 成功回执的 `billing_usage.input_video_seconds` 为已核实的参考视频总秒数。缺失表示无法核实。
 - Kling 4.0 与 Vidu Q4 的音频时长按每条素材校验；混合参考最多 15 项。Vidu Q4 不接受视频参考，音频仅支持 MP3
 - 默认策略：超出素材数量时忽略多余项；设置中可切换为严格校验
 - 登录与任务协议始终使用账号绑定代理；提交前动态询价并预扣可用积分
@@ -555,4 +563,7 @@ def generic_task(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 @app.get("/api/v3/contents/generations/tasks/{task_id}", dependencies=[Depends(_api_token)])
 def generic_task_status(task_id: str) -> dict[str, Any]:
-    return {"code": 100, "data": service.public_task(_task_or_404(task_id))}
+    public = service.public_task(_task_or_404(task_id))
+    # Lingya verifies the terminal receipt at the root. Preserve the legacy data envelope.
+    receipt = {key: public[key] for key in ("id", "status", "billing_usage") if key in public}
+    return {"code": 100, "data": public, **receipt}

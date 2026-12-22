@@ -77,19 +77,19 @@ function defaultPayload() {
   if (limits.images > 0) payload.image_urls = ["https://interactive-examples.mdn.mozilla.net/media/cc0-images/flower.jpg"];
   if (limits.videos > 0) payload.video_urls = [];
   if (limits.audio > 0) payload.audio_urls = [];
-  if (capabilities.generate_audio === false) payload.generate_audio = false;
+  if (capabilities.generate_audio === false || capabilities.default_generate_audio === false) payload.generate_audio = false;
   return payload;
 }
 function renderModels(resetPayload = true) {
   if (!state.models.some((model) => model.id === state.selectedModel) && state.models[0]) state.selectedModel = state.models[0].id;
   $("#modelTabs").innerHTML = state.models.map((model) => `<button class="${model.id === state.selectedModel ? "active" : ""}" type="button" data-model="${escapeHtml(model.id)}">${escapeHtml(model.meta?.label || model.id)}</button>`).join("");
   const selected = state.models.find((item) => item.id === state.selectedModel); const caps = selected?.capabilities || {}; const limits = caps.media_limits || {};
-  $("#sampleMediaHint span").textContent = `支持 ${limits.images || 0} 图、${limits.videos || 0} 视频、${limits.audio || 0} 音频；${(caps.resolutions || []).join("/")}；素材超限策略由设置控制。`;
+  $("#sampleMediaHint span").textContent = `支持 ${limits.images || 0} ${caps.frames_only ? "帧（首帧、尾帧）" : "图"}、${limits.videos || 0} 视频、${limits.audio || 0} 音频；${(caps.resolutions || []).join("/")}；素材超限策略由设置控制。`;
   $("#metricModels").textContent = state.models.length; if (resetPayload) $("#requestJson").value = JSON.stringify(defaultPayload(), null, 2); icons();
 }
 function validateJson() { try { JSON.parse($("#requestJson").value); $("#jsonValidation").textContent = "JSON 有效"; $("#jsonValidation").className = "validation"; return true; } catch (error) { $("#jsonValidation").textContent = error.message; $("#jsonValidation").className = "validation error"; return false; } }
 
-function callerResponse(task) { const value = { id: task.id, object: "video.generation", model: task.model, status: task.status, progress: task.progress, data: (task.result_urls || []).map((url) => ({ url })) }; if (terminal.has(task.status) && task.status !== "succeeded") value.error = { code: task.error_code, message: failureMessage(task) }; return value; }
+function callerResponse(task) { const value = { id: task.id, object: "video.generation", model: task.model, status: task.status, progress: task.progress, data: (task.result_urls || []).map((url) => ({ url })) }; if (task.billing_usage) value.billing_usage = task.billing_usage; if (terminal.has(task.status) && task.status !== "succeeded") value.error = { code: task.error_code, message: failureMessage(task) }; return value; }
 function renderAudit() { const values = { caller_request: state.detail?.caller_request, upstream_request: state.detail?.upstream_request, upstream_response: state.detail?.upstream_response, caller_response: state.detail ? callerResponse(state.detail) : {} }; $("#auditCode").textContent = JSON.stringify(values[state.auditKey] || {}, null, 2); }
 function showDetail(task) {
   state.detail = task; state.auditKey = "caller_request"; $("#detailId").textContent = task.id; $("#detailTitle").textContent = `${task.model} · 视频`;

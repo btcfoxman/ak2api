@@ -1,5 +1,22 @@
 # Akool 协议链路摘要
 
+## 2026-12-23 视频模型与计量
+
+通过 [Akool 模型目录](https://akool.com/interface/content-api/api/v7/content/aigModel/mergedList) 和 [视频编辑器](https://akool.com/zh-cn/apps/image-to-video/edit) 公开脚本核对。以下为只读协议依据，未执行付费生成。
+
+| 证据 | SHA-256 |
+| --- | --- |
+| mergedList | `2a657cb30b293f6abd76f8ddddd385fc95dd0b06a08df31a6c4f26269e91d2eb` |
+| 1_phq9rrj64gx.js，提交字段 | `cf85a9fbe598ba46bb4026726f92134c51ca181130911daf3e93e6892ee39cf3` |
+| 0h4dkx9a36-aq.js，素材组装 | `36cbf7dcaf9a8a49830acba26f9b2d9a0ae34b9c88644f93408065f2895d0e99` |
+| 1opzfjm489fh-.js，素材 ID | `f30b81df8db6fad769c37bddd8f62aa3c9823282789c5a8c5c42351488337ed0` |
+
+按 `modes[].routing` 和上传结果选择询价、生成共用的 `model_name`。帧模式使用字符串 `imageUrl` 和可选 `lastImage`，参考模式使用图片数组、单个或多个 `videoUrl`、`reference_audio_urls`。对应的 `media_profiles` 仅包含 `imageUrl` 和 `videoUrl` 的 ID 数组。Muse Video 2 虽然有通用的 `params.videos`，但其网页 `ui_config.subtitle` 和 `media_input_schema.slots` 都只提供图片与音频。
+
+上传记录的 `duration_ms` 与提交请求一并保存在 `upstream_request_json` 中。查询成功任务时对比实际提交的 URL、顺序和归一化后的视频数量。无完整记录的历史任务不补零，不重复下载，也不读取调用方的计量字段。
+
+## 早期协议
+
 2026-11-09 账号浏览器的补充记录确认：
 
 - 首次生成前的 “Before you continue” 内容权利确认由前端读取

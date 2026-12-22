@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 
@@ -64,6 +64,10 @@ class ModelSpec:
     max_video_bytes: int = 0
     max_audio_bytes: int = 0
     requires_text_video_image: bool = True
+    max_frames: int = 0
+    frame_auto_ratio: bool = False
+    max_images_with_video: int = 0
+    default_generate_audio: bool = True
 
 
 MODEL_SPECS: dict[str, ModelSpec] = {
@@ -111,20 +115,6 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         max_audio_seconds=15,
         max_video_seconds=15,
         web_search=True,
-    ),
-    "doubao-seedance-2-5": ModelSpec(
-        id="doubao-seedance-2-5",
-        label="Seedance 2.5 Reference",
-        upstream_model="doubao/seedance-2-5/reference-to-video",
-        provider="maas",
-        durations=tuple(range(4, 31)),
-        resolutions=("480p", "720p", "1080p"),
-        aspect_ratios=ASPECT_RATIOS,
-        max_images=30,
-        max_videos=10,
-        max_audio=10,
-        max_audio_seconds=30,
-        max_video_seconds=30,
     ),
     "wan-3.0": ModelSpec(
         id="wan-3.0",
@@ -189,6 +179,8 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         audio_duration_per_item=True,
         max_image_bytes=30_000_000,
         max_video_bytes=300_000_000,
+        max_frames=2,
+        requires_text_video_image=False,
         max_audio_bytes=50_000_000,
     ),
     "vidu-q4": ModelSpec(
@@ -220,6 +212,89 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     ),
 }
 
+# Merged Akool catalogue, 2026-12-23. Modes share a provider prefix but use
+# distinct billable model names for text, references and keyframes.
+def _native(
+    model_id: str, label: str, prefix: str, seconds: tuple[int, int],
+    tiers: tuple[str, ...], limits: tuple[int, int, int], *,
+    video_seconds: int = 0, audio_seconds: int = 0,
+    ratios: tuple[str, ...] = ASPECT_RATIOS, frames: int = 2,
+    frames_only: bool = False, **options: Any,
+) -> ModelSpec:
+    variant = "image-to-video" if frames_only else "reference-to-video"
+    return ModelSpec(
+        id=model_id, label=label, upstream_model=f"{prefix}/{variant}", provider="maas",
+        durations=tuple(range(seconds[0], seconds[1] + 1)), resolutions=tiers,
+        aspect_ratios=ratios, max_images=limits[0], max_videos=limits[1], max_audio=limits[2],
+        max_video_seconds=video_seconds, max_audio_seconds=audio_seconds,
+        model_mode="frames" if frames_only else "references", max_frames=frames,
+        all_in_one_reference=not frames_only, include_all_in_one_reference=not frames_only,
+        supports_extend_prompt=False, include_audio_type=False, requires_text_video_image=False,
+        default_duration=options.pop("default_duration", 5),
+        default_resolution=options.pop("default_resolution", "720p"),
+        default_aspect_ratio=ratios[0], **options,
+    )
+
+
+_WIDE = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")
+_WAV_MP3 = ("audio/wav", "audio/mpeg")
+_SD26 = _native(
+    "doubao-seedance-2-6", "Seedance 2.6", "doubao/seedance-2-6", (4, 30),
+    ("720p", "1080p", "4k"), (30, 10, 10), video_seconds=30, audio_seconds=30,
+    min_video_seconds=2, min_audio_seconds=2, prompt_max_length=5000,
+    max_image_bytes=30_000_000, max_video_bytes=100_000_000, max_audio_bytes=15_000_000,
+    audio_content_types=_WAV_MP3,
+)
+_HAPPY = _native(
+    "happywan", "HappyWan", "alibaba/happywan", (2, 45), ("480P", "720P", "1080P"),
+    (50, 10, 10), video_seconds=45, audio_seconds=45, min_video_seconds=2, min_audio_seconds=2,
+    default_resolution="720P", audio_content_types=_WAV_MP3, max_image_bytes=30_000_000,
+    max_video_bytes=200_000_000, max_audio_bytes=15_000_000,
+)
+_NATIVE_MODELS = (
+    _native("doubao-seedance-2-5", "Seedance 2.5", "doubao/seedance-2-5", (4, 30),
+            ("480p", "720p", "1080p", "4k"), (30, 10, 10), video_seconds=30, audio_seconds=30,
+            default_duration=4, default_resolution="480p", frame_auto_ratio=True),
+    _native("doubao-seedance-2-5-draft", "Seedance 2.5 Draft", "doubao/seedance-2-5-draft",
+            (4, 30), ("480p",), (30, 10, 10), video_seconds=30, audio_seconds=30, default_resolution="480p"),
+    _native("doubao-seedance-2-5-flash", "Seedance 2.5 Flash", "doubao/seedance-2-5-flash",
+            (4, 30), ("480p", "720p"), (10, 1, 5), video_seconds=15, audio_seconds=30,
+            prompt_max_length=5000, frame_auto_ratio=True),
+    _SD26,
+    replace(_SD26, id="doubao-seedance-2-6-flash", label="Seedance 2.6 Flash",
+            upstream_model="doubao/seedance-2-6-flash/reference-to-video",
+            resolutions=("720p", "1080p"), max_images=10, max_videos=5, max_audio=5),
+    _HAPPY,
+    replace(_HAPPY, id="happywan-prime", label="HappyWan Prime",
+            upstream_model="alibaba/happywan-prime/reference-to-video"),
+    _native("muse-video-2", "Muse Video 2", "meta/muse-video-2", (4, 30), ("720p",),
+            (20, 0, 5), ratios=_WIDE, frames=1, max_reference_inputs=25,
+            prompt_max_length=32000, include_generate_audio=False),
+    _native("magi-2", "Magi 2", "sand-ai/magi-2", (4, 30), ("1080p",), (10, 5, 5),
+            ratios=_WIDE, video_seconds=30, audio_seconds=30, min_video_seconds=2,
+            min_audio_seconds=2, prompt_max_length=15000, default_resolution="1080p"),
+    _native("kling-4.0-flash", "Kling 4.0 Flash", "kwaivgi/kling-v4.0-flash",
+            (3, 20), ("720p",), (10, 5, 0), frames=1, video_seconds=20, prompt_max_length=5000,
+            ratios=MODEL_SPECS["kling-4.0"].aspect_ratios, include_generate_audio=False, fee_generate_audio=False),
+    _native("kling-pre-4.5", "Kling 4.5 Preview", "kwaivgi/kling-v4.5-preview", (3, 45),
+            ("480p", "1080p"), (2, 0, 0), ratios=_WIDE, frames_only=True, frame_auto_ratio=True,
+            default_resolution="1080p", prompt_max_length=52000, max_image_bytes=20_000_000,
+            include_generate_audio=False, fee_generate_audio=False),
+    _native("pixverse-v7", "PixVerse V7", "pixverse/pixverse-v7", (3, 60),
+            ("480p", "720p", "1080p", "2k"), (30, 5, 5), frames=1, frame_auto_ratio=True,
+            ratios=ASPECT_RATIOS + ("2:3", "3:2"), video_seconds=30, audio_seconds=30,
+            min_video_seconds=3, min_audio_seconds=3, max_image_bytes=20_000_000,
+            max_video_bytes=50_000_000, max_audio_bytes=15_000_000,
+            audio_content_types=_WAV_MP3 + ("audio/mp4", "audio/aac")),
+    _native("flux-3-video", "FLUX 3 Video", "black-forest-labs/flux-3", (5, 20),
+            ("720p", "1080p"), (2, 0, 0), ratios=ASPECT_RATIOS + ("2:1",),
+            frames_only=True, prompt_max_length=5000),
+    _native("akool-orion-1.5", "Akool Orion 1.5", "akool/orion-1.5", (4, 15),
+            ("480p", "720p", "1080p"), (10, 1, 0), ratios=_WIDE[:-1], frame_auto_ratio=True,
+            max_images_with_video=4, prompt_max_length=2000, default_generate_audio=False),
+)
+MODEL_SPECS.update({spec.id: spec for spec in _NATIVE_MODELS})
+
 DEFAULT_MODEL_MAP = {
     "doubao-seedance-2-0-mini-260615": "doubao-seedance-2-0-mini-260615",
     "seedance-2.0-mini": "doubao-seedance-2-0-mini-260615",
@@ -243,6 +318,35 @@ DEFAULT_MODEL_MAP = {
     "vidu-q4": "vidu-q4",
     "vidu/q4-preview/reference-to-video": "vidu-q4",
 }
+
+# Public resolution suffixes pin a tier. Unqualified provider IDs remain
+# configurable, including when a hub passes a separate resolution.
+PRESET_RESOLUTIONS: dict[str, str] = {}
+for _spec in MODEL_SPECS.values():
+    if not _spec.max_frames:
+        continue
+    _names = [_spec.id]
+    if _spec.id.startswith("doubao-seedance-"):
+        _version = _spec.id.removeprefix("doubao-seedance-")
+        _short = "sd-" + _version
+        _names.extend([_short, "seedance-" + _version.replace("-", ".", 1)])
+        if _short in {"sd-2-5", "sd-2-5-flash", "sd-2-6", "sd-2-6-flash"}:
+            PRESET_RESOLUTIONS[_short] = "720p"
+    DEFAULT_MODEL_MAP[_spec.upstream_model] = _spec.id
+    for _name in _names:
+        DEFAULT_MODEL_MAP[_name] = _spec.id
+        for _tier in _spec.resolutions:
+            _alias = f"{_name}-{_tier.lower()}"
+            DEFAULT_MODEL_MAP[_alias] = _spec.id
+            PRESET_RESOLUTIONS[_alias] = _tier
+
+DEFAULT_MODEL_MAP.update({
+    "sd-2-5-480p-draft": "doubao-seedance-2-5-draft",
+    "sd-2-5-480p-preview": "doubao-seedance-2-5-draft",
+    "kling-4.5-preview": "kling-pre-4.5",
+    "muse-video-2.0": "muse-video-2",
+    "orion-1.5": "akool-orion-1.5",
+})
 
 MEDIA_LIMITS = {
     "images": max(spec.max_images for spec in MODEL_SPECS.values()),
@@ -299,19 +403,19 @@ def _source_item(value: Any, kind: str, index: int) -> dict[str, str] | None:
         source = value.strip()
         name = ""
     elif isinstance(value, dict):
-        source = str(
-            value.get("value")
-            or value.get("url")
-            or value.get(f"{kind}_url")
-            or value.get("data")
-            or ""
-        ).strip()
+        raw = value.get("value") or value.get("url") or value.get(f"{kind}_url") or value.get("data")
+        if isinstance(raw, dict):
+            raw = raw.get("url")
+        source = str(raw or "").strip()
         name = str(value.get("name") or value.get("filename") or "").strip()
     else:
         return None
     if not source:
         return None
-    return {"value": source, "name": name or f"{kind}-{index + 1}"}
+    item = {"value": source, "name": name or f"{kind}-{index + 1}"}
+    if isinstance(value, dict) and value.get("role"):
+        item["role"] = str(value["role"])
+    return item
 
 
 def _direct_media(payload: dict[str, Any], kind: str) -> list[dict[str, str]]:
@@ -329,9 +433,15 @@ def _direct_media(payload: dict[str, Any], kind: str) -> list[dict[str, str]]:
     if singular:
         items.append(singular)
     if kind == "image":
-        for key in ("image", "first_frame", "last_frame", "tail_image"):
+        if payload.get("image"):
+            items.append(payload["image"])
+        for key, role in (("first_frame", "first_frame"), ("first_frame_url", "first_frame"),
+                          ("last_frame", "last_frame"), ("last_frame_url", "last_frame"),
+                          ("tail_image", "last_frame")):
             if payload.get(key):
-                items.append(payload[key])
+                frame = _source_item(payload[key], kind, len(items))
+                if frame:
+                    items.append({**frame, "role": role})
     return [
         item
         for index, value in enumerate(items)
@@ -391,6 +501,48 @@ def _apply_media_limit(
 _REFERENCE_PATTERN = re.compile(r"(?i)@(?:图(?:片)?|image|视频|video|音频|声音|audio)\s*\d*")
 
 
+def _native_mode(
+    payload: dict[str, Any], spec: ModelSpec, images: list[dict[str, str]],
+    videos: list[dict[str, str]], audio: list[dict[str, str]],
+) -> str:
+    mode = str(payload.get("mode") or payload.get("function_mode") or payload.get("model_mode") or "").lower()
+    first = [i for i in images if i.get("role") in {"first_frame", "start_image", "start_frame"}]
+    last = [i for i in images if i.get("role") in {"last_frame", "end_image", "end_frame"}]
+    if first or last:
+        if len(first) != 1 or len(last) > 1 or len(images) != len(first) + len(last):
+            raise ValueError("Use one first frame and an optional last frame without other images")
+        images[:] = first + last
+    reference_modes = {"references", "reference", "reference_material", "reference_images", "r2v",
+                       "m2v", "omni", "all_reference", "omni_reference", "multimodal2video"}
+    single = {"i2v", "first_frame", "i2v_first", "image2video", "image_to_video"}
+    pair = {"i2v_first_last", "first_last_frame", "first_last", "frames2video"}
+    frames = single | pair | {"frames", "keyframes"}
+    text = {"t2v", "text2video", "text_to_video"}
+    if mode not in reference_modes | frames | text | {"", "std", "auto", "generate"}:
+        raise ValueError(f"Unsupported generation mode for {spec.id}")
+    if mode in text and (images or videos or audio):
+        raise ValueError("Text mode does not accept media")
+    if mode in reference_modes and (spec.model_mode == "frames" or first or last):
+        raise ValueError(f"{spec.id} cannot combine reference mode with frames")
+    if (mode in single and len(images) != 1) or (mode in pair and len(images) != 2):
+        raise ValueError("Image count does not match the selected frame mode")
+    if mode in frames and not images:
+        raise ValueError("Frame mode requires a first frame")
+    if mode in reference_modes and not (images or videos or audio):
+        raise ValueError("Reference mode requires media")
+    if spec.model_mode == "frames" and payload.get("all_in_one_reference"):
+        raise ValueError(f"{spec.id} does not support all-in-one references")
+    if spec.model_mode == "frames" or first or mode in frames:
+        if videos or audio or len(images) > spec.max_frames:
+            raise ValueError(f"{spec.id} accepts at most {spec.max_frames} frames and no video or audio in frame mode")
+        return "frames"
+    if spec.max_images_with_video and videos and len(images) > spec.max_images_with_video:
+        raise ValueError(f"{spec.id} accepts at most {spec.max_images_with_video} images with video")
+    if audio and not (images or videos) and spec.id in {"doubao-seedance-2-5-flash", "pixverse-v7"}:
+        raise ValueError(f"{spec.id} audio requires an image or video")
+    return "references"
+
+
 def normalize_generation_request(
     payload: dict[str, Any],
     model_map: Any = None,
@@ -404,8 +556,13 @@ def normalize_generation_request(
         raise ValueError("excess_media_policy must be ignore or strict")
     spec = model_spec(payload.get("model"), model_map)
     try:
-        duration = int(payload.get("duration") or spec.default_duration or spec.durations[0])
-    except (TypeError, ValueError) as exc:
+        raw_duration = payload.get("duration", payload.get("seconds"))
+        if raw_duration is None:
+            raw_duration = spec.default_duration or spec.durations[0]
+        duration = int(raw_duration)
+        if isinstance(raw_duration, bool) or duration != float(raw_duration):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("duration must be an integer number of seconds") from exc
     if duration not in spec.durations:
         raise ValueError(
@@ -418,7 +575,9 @@ def normalize_generation_request(
         or spec.default_aspect_ratio
         or "adaptive"
     ).strip()
-    if ratio == "auto" and "adaptive" in spec.aspect_ratios:
+    if ratio in {"auto", "adaptive"} and spec.max_frames:
+        ratio = spec.default_aspect_ratio
+    elif ratio == "auto" and "adaptive" in spec.aspect_ratios:
         ratio = "adaptive"
     if ratio not in spec.aspect_ratios:
         raise ValueError(
@@ -426,13 +585,25 @@ def normalize_generation_request(
         )
     prompt = str(payload.get("prompt") or payload.get("input") or "").strip()
     if not prompt:
+        prompt = " ".join(str(entry.get("text") or "") for entry in payload.get("content") or []
+                          if isinstance(entry, dict) and entry.get("type") == "text").strip()
+    if not prompt:
         raise ValueError("prompt is required")
     if len(prompt) > spec.prompt_max_length:
         raise ValueError(f"{spec.id} prompt exceeds {spec.prompt_max_length} characters")
 
-    image_inputs = _deduplicate(_direct_media(payload, "image") + _content_media(payload, "image"))
+    image_inputs = _direct_media(payload, "image") + _content_media(payload, "image")
     video_inputs = _deduplicate(_direct_media(payload, "video") + _content_media(payload, "video"))
     audio_inputs = _deduplicate(_direct_media(payload, "audio") + _content_media(payload, "audio"))
+    if audio_inputs and not spec.max_audio:
+        raise ValueError(f"{spec.id} does not support audio references")
+    native_mode = spec.model_mode
+    if spec.max_frames:
+        native_mode = _native_mode(payload, spec, image_inputs, video_inputs, audio_inputs)
+        if str(payload.get("dynamic_range") or "sdr").lower() != "sdr":
+            raise ValueError(f"{spec.id} does not support HDR on Akool")
+    if native_mode != "frames":
+        image_inputs = _deduplicate(image_inputs)
     if video_inputs and spec.max_videos == 0:
         raise ValueError(f"{spec.id} does not support video references")
     if spec.max_reference_inputs and sum(map(len, (image_inputs, video_inputs, audio_inputs))) > spec.max_reference_inputs:
@@ -463,7 +634,7 @@ def normalize_generation_request(
 
     requested_generate_audio = payload.get("generate_audio") if spec.include_generate_audio else None
     generate_audio = spec.generate_audio and (
-        True if requested_generate_audio is None else bool(requested_generate_audio)
+        spec.default_generate_audio if requested_generate_audio is None else bool(requested_generate_audio)
     )
     requested_web_search = payload.get("web_search")
     web_search = spec.web_search and (
@@ -473,15 +644,24 @@ def normalize_generation_request(
     all_in_one_reference = spec.all_in_one_reference and (
         True if requested_all_in_one is None else bool(requested_all_in_one)
     )
+    requested = str(payload.get("model") or "").strip()
+    preset = PRESET_RESOLUTIONS.get(requested) if DEFAULT_MODEL_MAP.get(requested) == spec.id else None
+    resolution = _normalize_resolution(payload.get("resolution") or preset, spec)
+    if preset and preset != resolution:
+        raise ValueError(f"{requested} requires resolution {preset}")
+    if spec.id.startswith("doubao-seedance-2-6") and videos:
+        if payload.get("omni_reference_task_type", "auto") not in ("auto", "reference", "edit", "extend"):
+            raise ValueError("Invalid omni_reference_task_type")
     normalized = dict(payload)
     normalized.update(
         {
             "kind": "video",
             "model": spec.id,
             "upstream_model": spec.upstream_model,
+            "_model_mode": native_mode,
             "prompt": prompt,
             "duration": duration,
-            "resolution": _normalize_resolution(payload.get("resolution"), spec),
+            "resolution": resolution,
             "aspect_ratio": ratio,
             "generate_audio": generate_audio,
             "web_search": web_search,
@@ -531,6 +711,10 @@ def public_models(model_map: Any = None) -> list[dict[str, Any]]:
                     "min_audio_seconds": spec.min_audio_seconds,
                     "min_video_seconds": spec.min_video_seconds,
                     "max_reference_inputs": spec.max_reference_inputs,
+                    "max_frames": spec.max_frames,
+                    "frames_only": spec.model_mode == "frames",
+                    "max_images_with_video": spec.max_images_with_video,
+                    "default_generate_audio": spec.default_generate_audio and spec.generate_audio,
                     "audio_duration_per_item": spec.audio_duration_per_item,
                     "audio_content_types": list(spec.audio_content_types),
                     "media_size_limits_bytes": {"image": spec.max_image_bytes,
